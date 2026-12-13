@@ -29,6 +29,18 @@ jobs:
       - name: Run tests
         run: npm test
 
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -f dockerfile -t ci-cd-pucpr .
+
+      - name: Start container
+        run: docker run --rm ci-cd-pucpr
+
   discord:
     runs-on: ubuntu-latest
     steps:

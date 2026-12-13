@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
 
 // These tests only read files in the repository. They never run Docker,
-// never call the Discord webhook and never publish anything.
+// never call the Discord webhook and never publish anything. The only command
+// they run is the artifact check, in a throwaway folder, to see it stop.
 
 const root = resolve(__dirname, "..");
 
@@ -62,5 +65,65 @@ describe("container", () => {
     const start = runs.findIndex((r) => /docker run\b.*ci-cd-pucpr\b/.test(r));
     expect(build).toBeGreaterThanOrEqual(0);
     expect(start).toBeGreaterThan(build);
+  });
+});
+
+const cd = readWorkflow(".github/workflows/cd.yml");
+
+function runCheck(command: string, withBuild: boolean): number {
+  const dir = mkdtempSync(join(tmpdir(), "artifact-check-"));
+  try {
+    if (withBuild) {
+      mkdirSync(join(dir, "dist"));
+      writeFileSync(join(dir, "dist", "index.js"), "");
+    }
+    return spawnSync("sh", ["-c", command], { cwd: dir, stdio: "ignore" }).status ?? -1;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("simulated publication", () => {
+  const build = job(cd, "build");
+  const deploy = job(cd, "deploy");
+  const upload = steps(build).find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+  const download = steps(deploy).find((s) => s.uses?.startsWith("actions/download-artifact@"));
+  const deploySteps = steps(deploy);
+  const checkIndex = deploySteps.findIndex((s) => s.name === "Check build artifact");
+  const publishIndex = deploySteps.findIndex((s) => s.name === "Deploy application");
+
+  it("waits for the build job", () => {
+    const needs = ([] as string[]).concat(deploy.needs ?? []);
+    expect(needs).toContain("build");
+  });
+
+  it("uploads the built dist/ folder", () => {
+    expect(upload?.with?.path).toBe("dist/");
+  });
+
+  it("downloads the same artifact the build uploaded", () => {
+    expect(upload?.with?.name).toBeDefined();
+    expect(download?.with?.name).toBe(upload?.with?.name);
+  });
+
+  it("checks the built library before the simulated step", () => {
+    expect(checkIndex).toBeGreaterThan(deploySteps.indexOf(download as Step));
+    expect(publishIndex).toBeGreaterThan(checkIndex);
+  });
+
+  it("stops when dist/index.js is missing from the artifact", () => {
+    const command = deploySteps[checkIndex]?.run ?? "";
+    expect(runCheck(command, false)).not.toBe(0);
+  });
+
+  it("goes on when dist/index.js is in the artifact", () => {
+    const command = deploySteps[checkIndex]?.run ?? "";
+    expect(runCheck(command, true)).toBe(0);
+  });
+
+  it("only simulates the publication", () => {
+    const publish = deploySteps[publishIndex];
+    expect(publish?.uses).toBeUndefined();
+    expect(publish?.run).toMatch(/^echo "[^"]*simulated[^"]*"$/);
   });
 });

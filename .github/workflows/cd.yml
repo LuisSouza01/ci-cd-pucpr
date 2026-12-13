@@ -41,5 +41,8 @@ jobs:
           name: dist
           path: dist/
 
+      - name: Check build artifact
+        run: test -f dist/index.js || { echo "dist/index.js is missing from the build artifact"; exit 1; }
+
       - name: Deploy application
         run: echo "Deploying application... (simulated deploy step for academic activity)"

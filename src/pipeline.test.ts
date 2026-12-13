@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -125,5 +125,39 @@ describe("simulated publication", () => {
     const publish = deploySteps[publishIndex];
     expect(publish?.uses).toBeUndefined();
     expect(publish?.run).toMatch(/^echo "[^"]*simulated[^"]*"$/);
+  });
+});
+
+function repoFiles(dir: string): string[] {
+  const skip = new Set([".git", "node_modules", "dist"]);
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (skip.has(entry.name)) return [];
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? repoFiles(path) : [path];
+  });
+}
+
+describe("discord notice", () => {
+  const discordJobs = Object.values(ci.jobs ?? {}).filter((j) =>
+    steps(j).some((s) => s.uses?.startsWith("Sniddl/discord-commits@")),
+  );
+  const discordStep = discordJobs.flatMap(steps).find((s) => s.uses?.startsWith("Sniddl/discord-commits@"));
+
+  it("exists in the ci workflow", () => {
+    expect(discordJobs).toHaveLength(1);
+  });
+
+  it("fires on push to main", () => {
+    expect(ci.on?.push?.branches).toContain("main");
+  });
+
+  it("uses the secret webhook address", () => {
+    expect(discordStep?.with?.webhook).toBe("${{ secrets.DISCORD_WEBHOOK }}");
+  });
+
+  it("never has a webhook address written in the repository", () => {
+    const webhookUrl = /discord(?:app)?\.com\/api\/webhooks/i;
+    const leaks = repoFiles(root).filter((file) => webhookUrl.test(readFileSync(file, "utf8")));
+    expect(leaks).toEqual([]);
   });
 });
